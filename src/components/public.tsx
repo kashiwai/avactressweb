@@ -99,6 +99,23 @@ export function WorkingCard({ row, nowHm, isToday }: { row: WorkingRow; nowHm: s
             {row.startTime ? `${hm(row.startTime)}〜${hm(row.endTime)}` : "時間未定"}
           </span>
         </div>
+        {row.alsoAt && row.alsoAt.length > 0 && (
+          // 掲載元がグループ店に同じ出勤表を載せているため、同じ時間帯の分はここにまとめる。
+          // どの店に行けるのかはお店に確かめていただく必要があるので、言い切らない書き方にする
+          <p className="mt-1 text-xs text-muted/80">
+            同じ時間帯で
+            {row.alsoAt.slice(0, 3).map((s, i) => (
+              <span key={s.shopId}>
+                {i > 0 && "・"}
+                <Link href={`/shops/${s.shopId}`} className="hover:text-foreground">
+                  {s.shopName}
+                </Link>
+              </span>
+            ))}
+            {row.alsoAt.length > 3 && `ほか${row.alsoAt.length - 3}店`}
+            にも掲載があります
+          </p>
+        )}
       </div>
     </div>
   );

@@ -33,7 +33,15 @@ export async function siteSearch(raw: string, limit = 6): Promise<SearchResult> 
       .from(actresses)
       .innerJoin(enrollments, and(eq(enrollments.actressId, actresses.id), eq(enrollments.status, "active")))
       .innerJoin(shops, and(eq(shops.id, enrollments.shopId), eq(shops.isPublished, true)))
-      .where(and(eq(actresses.isPublished, true), eq(actresses.optedOut, false), or(ilike(actresses.name, likeRaw), ilike(actresses.kana, like))))
+      // 女優名・よみがなに加えて「店での名前（源氏名）」でも探せるようにする。
+      // お客様はお店の掲載で見た名前（例：月野あいな＝桜庭りおな）で検索するため、これが無いと見つからない
+      .where(
+        and(
+          eq(actresses.isPublished, true),
+          eq(actresses.optedOut, false),
+          or(ilike(actresses.name, likeRaw), ilike(actresses.kana, like), ilike(enrollments.shopDisplayName, likeRaw)),
+        ),
+      )
       .orderBy(asc(actresses.kana))
       .limit(limit),
     db

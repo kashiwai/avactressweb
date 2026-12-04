@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "drizzle-kit migrate && next build",
+    "build:only": "next build",
     "start": "next start",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
@@ -18,7 +19,11 @@
     "ingest:now": "bun --env-file=.env.local --conditions=react-server scripts/ingest-now.ts",
     "photos:backfill": "bun --env-file=.env.local --conditions=react-server scripts/backfill-photos.ts",
     "sync:shifts": "bun --env-file=.env.local --conditions=react-server scripts/sync-shop-shifts.ts",
-    "audit": "npm audit --audit-level=high"
+    "audit": "npm audit --audit-level=high",
+    "serve": "node scripts/soloptilink-serve.mjs",
+    "predev": "node scripts/soloptilink-icon-registry.mjs --quiet",
+    "prebuild": "node scripts/soloptilink-icon-registry.mjs --quiet",
+    "postinstall": "node scripts/soloptilink-icon-registry.mjs --quiet"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

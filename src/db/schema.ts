@@ -27,6 +27,7 @@ export const sourceKindEnum = pgEnum("source_kind", [
   "fuuav",
   "koukyuderi",
   "avfuuzoku",
+  "peniblo",
 ]);
 export const removalStatusEnum = pgEnum("removal_status", ["new", "in_progress", "done", "rejected"]);
 export const requesterEnum = pgEnum("requester_type", ["actress", "agency", "shop", "other"]);
@@ -39,6 +40,8 @@ export const shops = pgTable(
   {
     id: serial("id").primaryKey(),
     name: text("name").notNull(),
+    // 表記ゆれを吸収した照合キー（空白・全半角・記号を除いたもの）。同じ都道府県で重複させない
+    matchKey: text("match_key").notNull().default(""),
     prefCode: integer("pref_code").notNull(),
     area: text("area").notNull().default(""),
     genre: text("genre").notNull().default(""),
@@ -53,7 +56,10 @@ export const shops = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("shops_pref_idx").on(t.prefCode)],
+  // 「同じ都道府県に同じ店は1つだけ」という一意の制約は、既にあるお店の照合キーを埋めて
+  // 重複をまとめた後に /api/cron/shop-keys が付ける。
+  // ここで一意として宣言すると、照合キーが空のまま重複している本番で組み立てが失敗する
+  (t) => [index("shops_pref_idx").on(t.prefCode), index("shops_pref_matchkey_idx").on(t.prefCode, t.matchKey)],
 );
 
 // 女優
@@ -83,7 +89,9 @@ export const actresses = pgTable(
     imageUrl: text("image_url").notNull().default(""),
     // DUGA/DMM に写真が無いときだけ使う、取り込み元ページの女優画像URL（表示用）
     sourceImageUrl: text("source_image_url").notNull().default(""),
-    // 取り込み元に書かれた別名（「有村のぞみ(早川ひとみ・中井のぞみ)」の括弧内）。名寄せに使う
+    // 同じ人の別の芸名（改名・メーカーごとの別名、取り込み元の括弧内の表記）。
+    // お客様は古い名前で探すため検索の対象にし、名寄せにも使う
+
     aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
     profile: text("profile").notNull().default(""),
     isPublished: boolean("is_published").notNull().default(true),

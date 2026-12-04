@@ -135,6 +135,7 @@ export function SourceFields({ source, shopOptions }: { source?: DataSource; sho
           { value: "koukyuderi", label: "コウデリ AV女優在籍風俗店情報" },
           { value: "avfuuzoku", label: "AV女優風俗在籍情報更新.com" },
           { value: "cityheaven", label: "シティヘブン（セクシー女優の本日出勤）" },
+          { value: "peniblo", label: "PeniBlo（提携先・3日分の出勤）" },
         ]}
       />
       <SelectField

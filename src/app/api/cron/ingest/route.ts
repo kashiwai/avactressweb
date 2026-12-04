@@ -31,6 +31,20 @@ function authorized(req: Request): boolean {
 
 export async function GET(req: Request) {
   if (!authorized(req)) return Response.json({ error: "unauthorized" }, { status: 401 });
+
+  // 取り込み元を1つだけ実行する（運用で特定の取り込み元を試すとき・1日1回の制限を受けない）
+  const only = Number(new URL(req.url).searchParams.get("source"));
+  if (Number.isInteger(only) && only > 0) {
+    const [s] = await db.select().from(dataSources).where(eq(dataSources.id, only)).limit(1);
+    if (!s) return Response.json({ error: "取り込み元が見つかりません" }, { status: 404 });
+    if (!(await acquireLease(`ingest:source:${s.id}`, 310_000))) return Response.json({ ok: true, skipped: "この取り込み元はまだ実行中です" });
+    try {
+      return Response.json({ ok: true, result: await runSource(s) });
+    } finally {
+      await releaseLease(`ingest:source:${s.id}`);
+    }
+  }
+
   // 前の実行がまだ動いていれば、重ねて走らせない（札の期限は上限の300秒より少し長くする）
   if (!(await acquireLease("ingest", 310_000))) return Response.json({ ok: true, skipped: "前の取り込みがまだ実行中です" });
   try {
