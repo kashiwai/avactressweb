@@ -18,7 +18,7 @@ export const roleEnum = pgEnum("role", ["admin", "shop"]);
 export const enrollmentStatusEnum = pgEnum("enrollment_status", ["active", "left"]);
 export const scheduleStatusEnum = pgEnum("schedule_status", ["working", "off"]);
 export const scheduleOriginEnum = pgEnum("schedule_origin", ["manual", "shop", "ingest"]);
-export const sourceKindEnum = pgEnum("source_kind", ["json_feed", "avzoku", "cityheaven", "avfuzoku"]);
+export const sourceKindEnum = pgEnum("source_kind", ["json_feed", "avzoku", "cityheaven", "avfuzoku", "peniblo"]);
 export const removalStatusEnum = pgEnum("removal_status", ["new", "in_progress", "done", "rejected"]);
 export const requesterEnum = pgEnum("requester_type", ["actress", "agency", "shop", "other"]);
 export const linkProviderEnum = pgEnum("link_provider", ["fanza", "myfans", "other"]);
@@ -30,6 +30,8 @@ export const shops = pgTable(
   {
     id: serial("id").primaryKey(),
     name: text("name").notNull(),
+    // 表記ゆれを吸収した照合キー（空白・全半角・記号を除いたもの）。同じ都道府県で重複させない
+    matchKey: text("match_key").notNull().default(""),
     prefCode: integer("pref_code").notNull(),
     area: text("area").notNull().default(""),
     genre: text("genre").notNull().default(""),
@@ -44,7 +46,7 @@ export const shops = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("shops_pref_idx").on(t.prefCode)],
+  (t) => [index("shops_pref_idx").on(t.prefCode), uniqueIndex("shops_pref_matchkey_uq").on(t.prefCode, t.matchKey)],
 );
 
 // 女優
@@ -72,6 +74,8 @@ export const actresses = pgTable(
     // 出演作品のジャンル（多い順）
     genres: jsonb("genres").$type<string[]>().notNull().default([]),
     imageUrl: text("image_url").notNull().default(""),
+    // 同じ人の別の芸名（改名・メーカーごとの別名）。お客様は古い名前で探すため、検索の対象にする
+    aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
     profile: text("profile").notNull().default(""),
     isPublished: boolean("is_published").notNull().default(true),
     // 本人・事務所からの依頼による掲載停止

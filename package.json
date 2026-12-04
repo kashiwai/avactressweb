@@ -12,7 +12,11 @@
     "seed": "bun --env-file=.env.local scripts/seed.ts",
     "seed:demo": "bun --env-file=.env.local scripts/seed.ts --demo",
     "typecheck": "next typegen && tsc --noEmit",
-    "audit": "npm audit --audit-level=high"
+    "audit": "npm audit --audit-level=high",
+    "serve": "node scripts/soloptilink-serve.mjs",
+    "predev": "node scripts/soloptilink-icon-registry.mjs --quiet",
+    "prebuild": "node scripts/soloptilink-icon-registry.mjs --quiet",
+    "postinstall": "node scripts/soloptilink-icon-registry.mjs --quiet"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

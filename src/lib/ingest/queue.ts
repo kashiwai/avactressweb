@@ -7,6 +7,7 @@ import { and, asc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle
 import { db } from "@/db";
 import { actresses, dataSources, enrollments, ingestQueue, ingestRuns, jobLeases, shops, type DataSource } from "@/db/schema";
 import { addDays, todayJst } from "../dates";
+import { shopKey } from "../shop-key";
 import { applyAggregatedActress } from "./aggregator";
 import { parseAvzokuActress, parseAvzokuList } from "./avzoku";
 import { parseAvfuzokuActress, parseAvfuzokuIndex } from "./avfuzoku";
@@ -230,7 +231,7 @@ export async function pruneQueue(): Promise<void> {
 
 /** 店名だけで都道府県が1つに決まる既存店舗があれば、その都道府県を使う */
 async function prefOfKnownShop(shopName: string): Promise<number | null> {
-  const rows = await db.selectDistinct({ pref: shops.prefCode }).from(shops).where(eq(shops.name, shopName)).limit(2);
+  const rows = await db.selectDistinct({ pref: shops.prefCode }).from(shops).where(eq(shops.matchKey, shopKey(shopName))).limit(2);
   return rows.length === 1 ? rows[0].pref : null;
 }
 
@@ -257,7 +258,7 @@ async function applyAvfuzokuPage(html: string, url: string, today: string): Prom
     if (r.createdActress) result.createdActress = true;
     if (r.createdShop) result.createdShop = true;
     result.applied++;
-    const [shop] = await db.select({ id: shops.id }).from(shops).where(and(eq(shops.name, e.shopName), eq(shops.prefCode, prefCode))).limit(1);
+    const [shop] = await db.select({ id: shops.id }).from(shops).where(and(eq(shops.matchKey, shopKey(e.shopName)), eq(shops.prefCode, prefCode))).limit(1);
     if (shop) keptShopIds.push(shop.id);
   }
   // このページを根拠に作った在籍のうち、今回載っていなかった店は退店にする

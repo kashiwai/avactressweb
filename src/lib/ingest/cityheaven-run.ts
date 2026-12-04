@@ -9,6 +9,7 @@ import { todayJst } from "../dates";
 import { ALL_PREF_CODES, listUrl, parseCityheavenList, prefSlugOf, type CityheavenGirl } from "./cityheaven";
 import { matchActressName, type MatchCandidate } from "./name-match";
 import { USER_AGENT, checkRobots } from "./robots";
+import { ensureShop as ensureShopCommon } from "./ensure-shop";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 1ページごとの待ち時間（相手のサーバーに負担をかけないため） */
@@ -51,13 +52,7 @@ async function loadCandidates(): Promise<MatchCandidate[]> {
 
 /** 店舗を用意する（同じ名前・同じ都道府県があれば使い回す） */
 async function ensureShop(g: CityheavenGirl): Promise<{ id: number; created: boolean }> {
-  const [found] = await db.select({ id: shops.id }).from(shops).where(and(eq(shops.name, g.shopName), eq(shops.prefCode, g.prefCode))).limit(1);
-  if (found) return { id: found.id, created: false };
-  const [row] = await db
-    .insert(shops)
-    .values({ name: g.shopName, prefCode: g.prefCode, area: g.area, genre: g.genre, officialUrl: g.shopUrl })
-    .returning({ id: shops.id });
-  return { id: row.id, created: true };
+  return ensureShopCommon({ name: g.shopName, prefCode: g.prefCode, area: g.area, genre: g.genre, officialUrl: g.shopUrl });
 }
 
 /** 1人分を、在籍と当日の出勤へ反映する */

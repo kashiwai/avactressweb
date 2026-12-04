@@ -26,7 +26,34 @@ export type WorkingRow = {
   shopDisplayName: string;
   startTime: string | null;
   endTime: string | null;
+  /**
+   * 同じ時間帯で掲載が重なっている他のお店（グループ店など）。
+   * 掲載元がグループの各店に同じ出勤表を載せていることがあり、
+   * そのまま並べると1人が同じ時刻に何店にも出ているように見えてしまうため、1件にまとめて添える
+   */
+  alsoAt?: Array<{ shopId: number; shopName: string; prefCode: number; area: string }>;
 };
+
+/**
+ * 同じ女優・同じ時間帯の行を1件にまとめる。
+ * 掲載元がグループ店へ同じ出勤表を使い回しているため、素のままでは重複して見える。
+ * 時間帯が違う場合は、本当の掛け持ち（昼はA店・夜はB店）なので分けたまま残す。
+ */
+export function mergeSameTimeRows(rows: WorkingRow[]): WorkingRow[] {
+  const out: WorkingRow[] = [];
+  const index = new Map<string, WorkingRow>();
+  for (const r of rows) {
+    const key = `${r.actressId}|${r.startTime ?? ""}|${r.endTime ?? ""}`;
+    const head = index.get(key);
+    if (!head) {
+      index.set(key, r);
+      out.push(r);
+      continue;
+    }
+    head.alsoAt = [...(head.alsoAt ?? []), { shopId: r.shopId, shopName: r.shopName, prefCode: r.prefCode, area: r.area }];
+  }
+  return out;
+}
 
 /** 指定日に出勤予定の女優（都道府県・キーワードで絞り込み） */
 export async function getWorkingOn(date: string, opts: { prefCode?: number; q?: string; genre?: string } = {}): Promise<WorkingRow[]> {
@@ -35,9 +62,18 @@ export async function getWorkingOn(date: string, opts: { prefCode?: number; q?: 
   if (opts.genre) conds.push(eq(shops.genre, opts.genre));
   if (opts.q) {
     const like = `%${opts.q}%`;
-    conds.push(or(ilike(actresses.name, like), ilike(actresses.kana, like), ilike(shops.name, like), ilike(shops.area, like))!);
+    // 店での名前（源氏名）でも探せるようにする
+    conds.push(
+      or(
+        ilike(actresses.name, like),
+        ilike(actresses.kana, like),
+        ilike(enrollments.shopDisplayName, like),
+        ilike(shops.name, like),
+        ilike(shops.area, like),
+      )!,
+    );
   }
-  return db
+  const rows = await db
     .select({
       actressId: actresses.id,
       actressName: actresses.name,
@@ -58,6 +94,7 @@ export async function getWorkingOn(date: string, opts: { prefCode?: number; q?: 
     .innerJoin(shops, eq(shops.id, enrollments.shopId))
     .where(and(...conds))
     .orderBy(asc(schedules.startTime), asc(actresses.kana));
+  return mergeSameTimeRows(rows);
 }
 
 /** 都道府県ごとの本日出勤人数 */
@@ -103,7 +140,7 @@ export async function listActresses(opts: { q?: string; prefCode?: number; page?
   const conds = [visible];
   if (opts.q) {
     const like = `%${opts.q}%`;
-    conds.push(or(ilike(actresses.name, like), ilike(actresses.kana, like))!);
+    conds.push(or(ilike(actresses.name, like), ilike(actresses.kana, like), ilike(enrollments.shopDisplayName, like))!);
   }
   if (opts.prefCode) conds.push(eq(shops.prefCode, opts.prefCode));
   return db

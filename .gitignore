@@ -70,3 +70,13 @@ next-env.d.ts
 /要件SoT台帳.md
 /未達・未検算一覧.md
 /_計画書_展開/
+
+# ログイン案内 (パスワードを含む。コード管理・公開先には載せない)
+_ログインはこちら（ID・パスワード）.html
+
+# 本番方式 (npm run serve) の組み立て先
+/.next-prod-*/
+
+.cron-logs
+
+.backups

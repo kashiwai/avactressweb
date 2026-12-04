@@ -131,6 +131,7 @@ export function SourceFields({ source, shopOptions }: { source?: DataSource; sho
           { value: "avzoku", label: "avzoku（許可済みまとめサイト）" },
           { value: "avfuzoku", label: "avfuzoku-soap-deli（許可済み・在籍情報のみ）" },
           { value: "cityheaven", label: "シティヘブン（セクシー女優の本日出勤）" },
+          { value: "peniblo", label: "PeniBlo（提携先・3日分の出勤）" },
         ]}
       />
       <SelectField

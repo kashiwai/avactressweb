@@ -7,6 +7,7 @@ import { adapters } from "./adapters";
 import { checkRobots } from "./robots";
 import { runAvzoku } from "./aggregator";
 import { runCityheaven } from "./cityheaven-run";
+import { runPeniblo } from "./peniblo-run";
 
 export type RunResult = { sourceId: number; ok: boolean; fetched: number; applied: number; unmatched: string[]; error?: string; createdActresses?: number; createdShops?: number };
 
@@ -32,6 +33,23 @@ export async function runSource(source: DataSource): Promise<RunResult> {
   };
 
   if (!source.termsConfirmed) return finish({ ok: false, fetched: 0, applied: 0, unmatched: [], error: "規約確認が済んでいないため実行しませんでした" });
+
+  if (source.kind === "peniblo") {
+    try {
+      const r = await runPeniblo(source);
+      const notes = [
+        `女優 新規${r.createdActresses}人・店舗 新規${r.createdShops}店`,
+        r.imagesFilled ? `写真 ${r.imagesFilled}件を登録` : "",
+        r.skipped ? `読み取れず ${r.skipped}件` : "",
+        ...r.errors.map((e) => `エラー：${e}`),
+      ].filter(Boolean);
+      return finish({ ok: r.errors.length === 0, fetched: r.fetched, applied: r.applied, unmatched: notes, createdActresses: r.createdActresses, createdShops: r.createdShops, error: r.errors[0] });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`[ingest] peniblo source=${source.id} failed: ${msg}`);
+      return finish({ ok: false, fetched: 0, applied: 0, unmatched: [], error: msg });
+    }
+  }
 
   if (source.kind === "cityheaven") {
     try {

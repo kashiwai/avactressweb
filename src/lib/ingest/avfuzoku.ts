@@ -47,6 +47,42 @@ const AREA_PREF: Array<[RegExp, number]> = [
   [/宮崎/, 45], [/鹿児島|天文館/, 46], [/那覇|沖縄|松山\(沖縄\)/, 47],
 ];
 
+/**
+ * 文字列の中に含まれている地域名（繁華街・風俗街の名前）を取り出す。
+ * 「CLUB虎の穴 難波店」→「難波」。見つからなければ空文字。
+ */
+export function areaInName(s: string): string {
+  for (const [re] of AREA_PREF) {
+    const m = s.match(re);
+    if (m) return m[0];
+  }
+  return "";
+}
+
+/**
+ * 店名の中の「支店の地域」だけを取り出す。「◯◯ 難波店」→「難波」。
+ *
+ * 店名に入っている地域名は、そのお店の場所とは限らない。
+ * 「沼津ハンパじゃない東京」は沼津のお店で、「東京」は宣伝の言葉。
+ * そのため「地域名＋店／校／本店／支店／別館」の形になっているものだけを支店と見なす。
+ */
+export function branchAreaInName(name: string): string {
+  const m = name.match(/([^\s　・×＋+]+?)\s*(?:本店|支店|別館|新館|校|店)\s*$/);
+  if (!m) return "";
+  const tail = m[1];
+  // 「店」の直前が地域名で終わっていることを求める（「◯◯渋谷店」「◯◯ 難波店」）。
+  // 店名の途中に出てくる地域名（宣伝の「東京から〜」など）は拾わない。
+  // 末尾から長い順に試して、地域名として丸ごと一致するものを採る
+  for (let i = 0; i < tail.length; i++) {
+    const cand = tail.slice(i);
+    if (cand.length < 2) break;
+    for (const [re] of AREA_PREF) {
+      if (new RegExp(`^(?:${re.source})$`).test(cand)) return cand;
+    }
+  }
+  return "";
+}
+
 export function prefCodeOfArea(area: string): number | null {
   const byName = PREFECTURES.find((p) => area.includes(p.name.replace(/[都府県]$/, "")));
   for (const [re, code] of AREA_PREF) if (re.test(area)) return code;

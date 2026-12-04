@@ -4,6 +4,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { actresses, enrollments, schedules, shops, type DataSource } from "@/db/schema";
 import { todayJst } from "../dates";
+import { shopKey } from "../shop-key";
 import { parseAvzokuActress, parseAvzokuList, type AvzokuActress } from "./avzoku";
 import { USER_AGENT, checkRobots } from "./robots";
 
@@ -35,9 +36,14 @@ export async function applyAggregatedActress(a: AvzokuActress, today: string): P
       await tx.update(actresses).set({ kana: a.kana, updatedAt: new Date() }).where(eq(actresses.id, act.id));
     }
 
-    let [shop] = await tx.select().from(shops).where(and(eq(shops.name, a.shopName), eq(shops.prefCode, prefCode))).limit(1);
+    // 表記ゆれを吸収した照合キーで探す（「CLUB虎の穴 難波店」と「CLUB 虎の穴難波店」を同じ店とみなす）
+    const key = shopKey(a.shopName);
+    let [shop] = await tx.select().from(shops).where(and(eq(shops.matchKey, key), eq(shops.prefCode, prefCode))).limit(1);
     if (!shop) {
-      [shop] = await tx.insert(shops).values({ name: a.shopName, prefCode, area: a.area, genre: a.genre, officialUrl: a.shopUrl }).returning();
+      [shop] = await tx
+        .insert(shops)
+        .values({ name: a.shopName, matchKey: key, prefCode, area: a.area, genre: a.genre, officialUrl: a.shopUrl })
+        .returning();
       createdShop = true;
     }
 
