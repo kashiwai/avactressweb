@@ -14,6 +14,8 @@ export const maxDuration = 300;
 
 /** 1回の実行で使う時間（上限 300 秒に対して余裕を持たせる） */
 const BUDGET_MS = 230_000;
+/** 時間を自分で見ない取り込み元を始めるのに必要な残り時間（これを下回ったら次の実行にまわす） */
+const OTHERS_MIN_MS = 30_000;
 /** 待ち行列が長くても、写真（DMM・DUGA）の補完に使う時間を必ず残す */
 const PHOTO_RESERVE_MS = 75_000;
 const DMM_FILL_MS = 40_000;
@@ -65,15 +67,28 @@ async function run() {
     (s) => !isQueuedKind(s.kind),
   );
   let othersRun = 0;
+  const othersCutOff: string[] = [];
   for (const s of others) {
-    if (Date.now() > deadline) break;
+    // 残り時間が少ないときは次の実行にまわす（始めてしまうと途中で強制終了されるため）
+    if (deadline - Date.now() < OTHERS_MIN_MS) break;
     const [already] = await db
       .select({ id: ingestRuns.id })
       .from(ingestRuns)
       .where(and(eq(ingestRuns.sourceId, s.id), gte(ingestRuns.startedAt, new Date(`${today}T00:00:00+09:00`))))
       .limit(1);
     if (already) continue;
-    await runSource(s);
+    // cityheaven・peniblo などは自分では時間を見ないため、ここで必ず打ち切る。
+    // 打ち切らないと処理全体が上限の300秒で強制終了され、毎回エラーになる。
+    // 残りは毎日の更新（GitHub Actions、時間の上限が長い）が最後まで処理する
+    const cut = await Promise.race([
+      runSource(s).then(() => false as const),
+      new Promise<true>((r) => setTimeout(() => r(true), Math.max(0, deadline - Date.now()))),
+    ]);
+    if (cut) {
+      othersCutOff.push(`#${s.id} ${s.kind} ${s.name}`);
+      console.error(`[ingest] 時間切れで打ち切りました: #${s.id} ${s.kind} ${s.name}`);
+      break;
+    }
     othersRun++;
   }
 
@@ -86,5 +101,5 @@ async function run() {
   const photos = await fillDmmPhotos(photoStart + DMM_FILL_MS);
   const duga = await fillDugaPhotos(photoStart + DMM_FILL_MS + DUGA_FILL_MS);
   const genres = await fillDugaGenres(deadline);
-  return Response.json({ ok: true, abandoned, othersRun, enqueued, ...drained, photos, duga, genres });
+  return Response.json({ ok: true, abandoned, othersRun, othersCutOff, enqueued, ...drained, photos, duga, genres });
 }

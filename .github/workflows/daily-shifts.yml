@@ -60,3 +60,11 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TZ: Asia/Tokyo
         run: bun --conditions=react-server scripts/avfuzoku-shops-now.ts --apply
+
+      # 確認待ちの源氏名を在籍データと突き合わせて女優に結び付ける。
+      # 源氏名の取り込みが終わった後に流す（増えた在籍を材料に使うため）
+      - name: Match pending stage names to actresses
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TZ: Asia/Tokyo
+        run: bun --conditions=react-server scripts/match-candidates-now.ts --apply
