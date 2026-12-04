@@ -44,3 +44,19 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TZ: Asia/Tokyo
         run: bun --conditions=react-server scripts/clean-merge.ts --apply
+
+      # 店名の表記ゆれを吸収した照合キーを埋め、同じ店の重複を1つにまとめる。
+      # 上の clean-merge の後に流す（まとめ終わった状態に対して照合キーを付けるため）
+      - name: Fill shop match keys and merge duplicates
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TZ: Asia/Tokyo
+        run: bun --conditions=react-server scripts/shop-keys-now.ts --apply
+
+      # 虎の穴のように源氏名（「最高傑作単体」など）で載っている女優を女優名に直す。
+      # 照合キーが埋まった後に流す（同じ店を二重に作らないため）
+      - name: Map stage names to actress names from shop pages
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TZ: Asia/Tokyo
+        run: bun --conditions=react-server scripts/avfuzoku-shops-now.ts --apply
