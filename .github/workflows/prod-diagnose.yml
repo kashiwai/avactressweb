@@ -1,0 +1,43 @@
+name: prod-diagnose
+
+# 本番のデータの状態を数で出すだけ（書き込みは一切しない）。
+# 「出勤が合わない」「人数が少ない」といったご指摘を、推測ではなく数字で切り分けるために使う。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prod-diagnose
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DUGA_APP_ID: ${{ secrets.DUGA_APP_ID }}
+      DUGA_AGENT_ID: ${{ secrets.DUGA_AGENT_ID }}
+      DMM_API_ID: ${{ secrets.DMM_API_ID }}
+      DMM_AFFILIATE_ID: ${{ secrets.DMM_AFFILIATE_ID }}
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: 出勤データの点検
+        run: bun --conditions=react-server scripts/schedule-audit.ts
+
+      - name: アフィリエイト連携の充足率
+        run: bun --conditions=react-server scripts/affiliate-coverage.ts
+
+      - name: 店の重複（まとめずに数えるだけ）
+        run: bun --conditions=react-server scripts/shop-keys-now.ts

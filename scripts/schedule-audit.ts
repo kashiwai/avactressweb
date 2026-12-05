@@ -63,6 +63,19 @@ const times = (await db.execute<{ t: string; n: number }>(sql`
   from schedules where work_date=${today} and status='working' group by 1 order by 2 desc limit 10`)) as unknown as Array<{ t: string; n: number }>;
 for (const r of times) console.log(`[audit] 　${r.t}: ${r.n}件`);
 
+console.log("[audit] --- 取り込み元の状態（最後の実行と結果）---");
+const sources = (await db.execute<{ kind: string; name: string; last: string | null; status: string }>(sql`
+  select kind::text as kind, name, to_char(last_run_at,'MM-DD HH24:MI') as last, left(coalesce(last_status,'(未実行)'),70) as status
+  from data_sources where enabled order by kind, id`)) as unknown as Array<Record<string, string | null>>;
+for (const s of sources) console.log(`[audit] 　${s.kind} / ${s.name} / 最終 ${s.last ?? "なし"} / ${s.status}`);
+if (sources.length === 0) console.log("[audit] 　有効な取り込み元がありません");
+
+console.log("[audit] --- 確認待ちの状態 ---");
+const cand = (await db.execute<{ status: string; n: number }>(sql`
+  select status::text as status, count(*)::int as n from candidate_girls group by 1 order by 2 desc`)) as unknown as Array<{ status: string; n: number }>;
+for (const c of cand) console.log(`[audit] 　${c.status}: ${c.n}`);
+if (cand.length === 0) console.log("[audit] 　確認待ちが1件もありません（シティヘブンの取り込みが動いていない可能性）");
+
 console.log("[audit] --- 時刻が怪しい在籍の例（最大10件）---");
 const ex = (await db.execute<{ 女優: string; 店: string; 時間: string; 出どころ: string }>(sql`
   select a.name as "女優", sh.name as "店",
