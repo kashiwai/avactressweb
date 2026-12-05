@@ -40,6 +40,14 @@ export function parseCityheavenWeekly(html: string, pageUrl: string, today: stri
   let currentName = "";
   let currentUrl = "";
   let dates: string[] = [];
+  let imgSrcFromDateRow = "";
+
+  /** 行の中の「12/6」のような日付の見出しを読む */
+  const readDates = (row: string) =>
+    [...row.matchAll(/<th[^>]*class="week"[^>]*>([\s\S]*?)<\/th>/g)]
+      .map((m) => htmlText(m[1]).match(/(\d{1,2}\/\d{1,2})/)?.[1] ?? "")
+      .map((d) => (d ? inferYmd(d, today) : null))
+      .filter((d): d is string => Boolean(d));
 
   for (const row of rows) {
     if (/class="topbox"/.test(row)) {
@@ -47,18 +55,30 @@ export function parseCityheavenWeekly(html: string, pageUrl: string, today: stri
       if (!nameHtml) continue;
       currentUrl = new URL(nameHtml[1], pageUrl).toString();
       currentName = htmlText(nameHtml[2]);
-      dates = [...row.matchAll(/<th[^>]*class="week"[^>]*>([\s\S]*?)<\/th>/g)]
-        .map((m) => htmlText(m[1]).match(/(\d{1,2}\/\d{1,2})/)?.[1] ?? "")
-        .map((d) => (d ? inferYmd(d, today) : null))
-        .filter((d): d is string => Boolean(d));
+      // 日付の見出しが名前と同じ行にある作り（以前の形）
+      dates = readDates(row);
+      imgSrcFromDateRow = "";
       continue;
     }
+
+    // 日付の見出しが名前の次の行にある作り（今の形）。
+    // 1人あたり3行で並ぶ: 1行目=名前 / 2行目=写真と日付の見出し / 3行目=出勤の時間
+    if (/class="week"/.test(row)) {
+      const d = readDates(row);
+      if (d.length) {
+        dates = d;
+        imgSrcFromDateRow = row.match(/<img[^>]+(?:src|data-src)="([^"]+)"/i)?.[1] ?? "";
+      }
+      continue;
+    }
+
     if (!currentName || dates.length === 0) continue;
     const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
     if (cells.length < dates.length) continue;
     // 先頭のセルは写真。写真セルが無い店もあるため、日付数に合わせて読む
     const shiftCells = cells.length >= dates.length + 1 ? cells.slice(1, 1 + dates.length) : cells.slice(0, dates.length);
-    const imgSrc = cells[0]?.match(/<img[^>]+(?:src|data-src)="([^"]+)"/i)?.[1] ?? "";
+    // 写真は、この行の先頭セルか、日付の見出しの行（写真セルが前の行にある作り）から取る
+    const imgSrc = cells[0]?.match(/<img[^>]+(?:src|data-src)="([^"]+)"/i)?.[1] ?? imgSrcFromDateRow;
     const days: ShopShiftDay[] = dates.map((date, i) => {
       const cell = shiftCells[i] ?? "";
       const times = parseShiftTimes(htmlText(cell));

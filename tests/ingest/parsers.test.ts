@@ -20,6 +20,7 @@ import { parseFuuavActress, parseFuuavIndex } from "../../src/lib/ingest/fuuav";
 import { parseKoukyuderiTable } from "../../src/lib/ingest/koukyuderi";
 import { parseAvfuuzokuDetail } from "../../src/lib/ingest/avfuuzoku";
 import { parseAvfuzokuActress } from "../../src/lib/ingest/avfuzoku";
+import { parseCityheavenWeekly } from "../../src/lib/ingest/cityheaven-shop";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "..", "fixtures", name), "utf8");
 
@@ -165,3 +166,28 @@ describe("女優の写真URL", () => {
   });
 });
 
+
+describe("シティヘブン店ページの週間シフト", () => {
+  // 日付の見出しが「名前の次の行」に移った作りを読めること。
+  // 以前は名前と同じ行に日付があると決め打っていたため、1人も読めなくなっていた
+  test("1人あたり3行の作りから女の子と出勤日を読む", () => {
+    const girls = parseCityheavenWeekly(fixture("cityheaven-shop-weekly.html"), "https://www.cityheaven.net/tokyo/A1303/A130301/toranoana/attend/", "2026-12-06");
+    expect(girls.length).toBeGreaterThanOrEqual(2);
+
+    const first = girls[0];
+    expect(first.displayName).toBe("せいら");
+    expect(first.girlUrl).toContain("girlid-70323371");
+    expect(first.imageUrl).toMatch(/^https:\/\//);
+    // 7日分（今日から1週間）の予定が並ぶ
+    expect(first.days).toHaveLength(7);
+    // 「受付終了 18:00 - 5:00」を出勤として読む
+    const working = first.days.filter((d) => d.status === "working");
+    expect(working.length).toBeGreaterThanOrEqual(1);
+    expect(working[0].start).toBe("18:00");
+    expect(working[0].end).toBe("05:00");
+  });
+
+  test("出勤表のない頁は空を返す", () => {
+    expect(parseCityheavenWeekly("<html><body>お探しの頁はありません</body></html>", "https://www.cityheaven.net/x/", "2026-12-06")).toEqual([]);
+  });
+});

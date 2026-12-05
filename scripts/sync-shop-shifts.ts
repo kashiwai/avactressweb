@@ -5,7 +5,7 @@
 //   bun --env-file=.env.local --conditions=react-server scripts/sync-shop-shifts.ts --apply    # 反映
 //   ... --limit=20 / --shop=123 / --max-minutes=30
 import { db } from "../src/db";
-import { actresses, enrollments, schedules, shops } from "../src/db/schema";
+import { actresses, candidateGirls, enrollments, schedules, shops } from "../src/db/schema";
 import { and, asc, eq, like, sql } from "drizzle-orm";
 import { todayJst } from "../src/lib/dates";
 import { cityheavenAttendUrl, parseCityheavenWeekly, parseCityheavenWeeklyPages, type ShopShiftGirl } from "../src/lib/ingest/cityheaven-shop";
@@ -13,6 +13,8 @@ import { normalizePersonName } from "../src/lib/ingest/normalize";
 import { USER_AGENT } from "../src/lib/ingest/robots";
 
 const apply = process.argv.includes("--apply");
+/** まだAV女優が1人も分かっていない店も巡回する（源氏名を確認待ちに溜めて逆引きするため） */
+const crawlAllShops = process.argv.includes("--all-shops");
 const shopArg = process.argv.find((a) => a.startsWith("--shop="));
 const limitArg = process.argv.find((a) => a.startsWith("--limit="));
 const maxArg = process.argv.find((a) => a.startsWith("--max-minutes="));
@@ -57,6 +59,44 @@ async function loadDisplayIndex(): Promise<DisplayIndex> {
 }
 const displayIndex = await loadDisplayIndex();
 
+/** 店ページのURL（/girlid-123/ など）から、女の子の番号を取り出す */
+function girlIdOf(girlUrl: string): string {
+  return girlUrl.match(/girlid-(\d+)/)?.[1] ?? "";
+}
+
+let remembered = 0;
+/**
+ * 誰だか分からなかった源氏名を「確認待ち」に残す。
+ * 同じ女の子は番号で1件にまとめ、見かけた日時だけ新しくする。
+ * 運営者が「対象外」「結び付け済み」と決めたものは、その判断を上書きしない。
+ */
+async function rememberCandidate(
+  shop: { id: number; name: string; officialUrl: string; prefCode: number; area: string; genre: string },
+  g: ShopShiftGirl,
+) {
+  const externalId = girlIdOf(g.girlUrl);
+  if (!externalId || !apply) return;
+  await db
+    .insert(candidateGirls)
+    .values({
+      externalId,
+      source: "cityheaven",
+      displayName: g.displayName,
+      girlUrl: g.girlUrl,
+      shopName: shop.name,
+      shopUrl: shop.officialUrl ?? "",
+      prefCode: shop.prefCode,
+      area: shop.area,
+      genre: shop.genre,
+      note: "シティヘブン店ページの源氏名（AV女優かどうかは未判定）",
+    })
+    .onConflictDoUpdate({
+      target: [candidateGirls.source, candidateGirls.externalId],
+      set: { displayName: g.displayName, shopName: shop.name, girlUrl: g.girlUrl, lastSeenAt: new Date() },
+    });
+  remembered++;
+}
+
 async function getHtml(url: string): Promise<string> {
   const res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
@@ -64,13 +104,24 @@ async function getHtml(url: string): Promise<string> {
 }
 
 const allShops = await db
-  .select({ id: shops.id, name: shops.name, officialUrl: shops.officialUrl })
+  // 確認待ちに登録するとき、どの店のどの地域の子かを残すため都道府県・地域・業種も取る
+  .select({
+    id: shops.id,
+    name: shops.name,
+    officialUrl: shops.officialUrl,
+    prefCode: shops.prefCode,
+    area: shops.area,
+    genre: shops.genre,
+  })
   .from(shops)
   .where(
     and(
       eq(shops.isPublished, true),
       like(shops.officialUrl, "%cityheaven.net%"),
-      sql`exists (select 1 from ${enrollments} e where e.shop_id = ${shops.id} and e.status = 'active')`,
+      // 既にAV女優が1人でもいる店だけを見るのが既定。
+      // --all-shops を付けると、まだ誰も分かっていない店も巡回する
+      // （その店の源氏名を確認待ちに登録して、後から逆引きするため）
+      ...(crawlAllShops ? [] : [sql`exists (select 1 from ${enrollments} e where e.shop_id = ${shops.id} and e.status = 'active')`]),
       ...(onlyShop ? [eq(shops.id, onlyShop)] : []),
     ),
   )
@@ -149,7 +200,14 @@ for (const shop of shopsToSync) {
           }
         }
       }
-      if (!enrollmentId) { notFound++; continue; }
+      if (!enrollmentId) {
+        notFound++;
+        // 誰だか分からなかった源氏名を「確認待ち」に残す。
+        // ここで捨てると、他の取り込み元で後から対応が分かっても逆引きできない。
+        // 虎の穴のように源氏名で働いている店の女の子を拾うための入口になる
+        await rememberCandidate(shop, g);
+        continue;
+      }
       if (existing.length === 1) matched++;
       const rows = g.days
         .filter((d) => d.date >= today)
@@ -183,5 +241,5 @@ for (const shop of shopsToSync) {
   await sleep(800);
 }
 
-console.log({ shops: shopsToSync.length, shopsDone, girlsRead, matched, discovered, schedulesWritten, notFound, errors, apply });
+console.log({ shops: shopsToSync.length, shopsDone, girlsRead, matched, discovered, schedulesWritten, notFound, remembered, errors, apply });
 process.exit(0);
