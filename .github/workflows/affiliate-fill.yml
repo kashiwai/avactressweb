@@ -1,0 +1,55 @@
+name: affiliate-fill
+
+# アフィリエイト連携（作品提供元のIDと女優写真）を本番で埋める。
+# 手で動かす（Actions の画面から Run workflow）ほか、毎日 05:00 JST にも流す。
+# FANZA(DMM) は APIキーが設定されているときだけ動く（未設定なら飛ばして記録に残す）。
+on:
+  schedule:
+    - cron: "0 20 * * *" # 毎日 05:00 JST（20:00 UTC）
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "一度に処理する人数（空なら全員）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affiliate-fill
+  cancel-in-progress: false
+
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DUGA_APP_ID: ${{ secrets.DUGA_APP_ID }}
+      DUGA_AGENT_ID: ${{ secrets.DUGA_AGENT_ID }}
+      DMM_API_ID: ${{ secrets.DMM_API_ID }}
+      DMM_AFFILIATE_ID: ${{ secrets.DMM_AFFILIATE_ID }}
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.0"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: 作業前の充足率
+        run: bun --conditions=react-server scripts/affiliate-coverage.ts
+
+      # DUGAの女優一覧と検索APIで、女優に作品提供元のIDと公式写真を結び付ける。
+      # --skip-api を付けないので、一覧で見つからない人も検索APIで照合する
+      - name: DUGAのIDと写真を埋める
+        run: |
+          bun --conditions=react-server scripts/backfill-photos.ts --apply \
+            ${{ github.event.inputs.limit && format('--limit={0}', github.event.inputs.limit) || '' }}
+
+      - name: 作業後の充足率
+        run: bun --conditions=react-server scripts/affiliate-coverage.ts
