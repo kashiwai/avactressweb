@@ -14,10 +14,33 @@ for (const r of await db.select({ shopId: enrollments.shopId, n: sql<number>`cou
   counts.set(r.shopId, r.n);
 }
 
+/**
+ * シティヘブンのURLから「同じ店かどうか」の鍵を作る。
+ *
+ * 店の記号（URLの末尾、clubtoranoana_nanba など）が同じなら同じ店だが、
+ * 同じ店のページが別のエリア番号の下に置かれていることがある。
+ *   /osaka/A2702/A270202/clubtoranoana_nanba
+ *   /osaka/A2701/A270101/clubtoranoana_nanba  ← 同じ店
+ * エリア番号まで含めて比べると別の店になってしまうため、
+ * 「都道府県 + 店の記号」で比べる（都道府県まで同じことは必ず確かめる）。
+ */
+function cityheavenShopIdentity(url: string): string | null {
+  const base = cityheavenShopUrl(url).toLowerCase();
+  const m = base.match(/cityheaven\.net\/([a-z0-9_-]+)\/.*\/([a-z0-9_-]+)$/);
+  if (!m) return null;
+  const [, pref, slug] = m;
+  // エリア番号（a2702 のような形）を店の記号と間違えないようにする
+  if (/^a\d+$/.test(slug)) return null;
+  return `${pref}/${slug}`;
+}
+
 const groups = new Map<string, typeof all>();
 for (const s of all) {
   if (!/cityheaven\.net/.test(s.officialUrl)) continue;
-  const key = cityheavenShopUrl(s.officialUrl).toLowerCase();
+  const id = cityheavenShopIdentity(s.officialUrl);
+  if (!id) continue;
+  // 都道府県が違うものは、記号が同じでも別の店として扱う
+  const key = `${s.prefCode}|${id}`;
   groups.set(key, [...(groups.get(key) ?? []), s]);
 }
 

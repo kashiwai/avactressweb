@@ -23,6 +23,41 @@ export type ShopKeyResult = {
   errors: string[];
 };
 
+type ShopRow = { id: number; name: string; pref_code: number; match_key: string };
+
+/** ひらがな・カタカナ・長音だけで出来ているか（読みがなかどうか） */
+const isKanaOnly = (s: string) => s.length > 0 && /^[ぁ-んァ-ヶー・\s]+$/.test(s);
+/** 英字・数字・記号だけで出来ているか（日本語を含まないか） */
+const isLatinOnly = (s: string) => s.length > 0 && /^[A-Za-z0-9&'’\-.\s]+$/.test(s);
+
+/**
+ * 「X（Y）」の形の店名から、同じお店の別表記を探す。
+ *
+ * 括弧つきの店名は「X と Y は同じ店」と書いてあるのと同じなので、
+ * 同じ都道府県にある X・Y と同じ名前のお店を同じお店として返す。
+ *   「EXE（エグゼ）」    → EXE と エグゼ の両方
+ *   「聖女(マリア)」     → 聖女
+ *   「Rothenburg（ローテンブルク）」→ ローテンブルク
+ *
+ * 括弧の中が読みがなでないときは、括弧の中では探さない。
+ * 「奥鉄オクテツ東京店（デリヘル市場）」の「デリヘル市場」は掲載元の名前で、
+ * 同名のお店があっても別の店だから。
+ */
+function aliasGroupsOf(s: ShopRow, all: ShopRow[]): ShopRow[][] {
+  const m = s.name.match(/^(.+?)\s*[（(]([^（()）]+)[）)]\s*$/);
+  if (!m) return [];
+  const base = m[1].trim();
+  const paren = m[2].trim();
+  if (!base) return [];
+
+  const wanted = [shopKey(base)];
+  // 括弧の中は「英字の店名に読みがなを添えた」形のときだけ使う
+  if (paren && isKanaOnly(paren) && isLatinOnly(base)) wanted.push(shopKey(paren));
+
+  const found = all.filter((x) => x.id !== s.id && x.pref_code === s.pref_code && wanted.includes(shopKey(x.name)));
+  return found.length ? [found] : [];
+}
+
 /**
  * 照合キーを埋めて重複をまとめる。dry を渡すと数えるだけで変更しない。
  * 何度流しても同じ結果になる（途中で止まっても続きから進められる）。
@@ -48,6 +83,12 @@ export async function syncShopKeys(opts: { dry?: boolean; limitGroups?: number }
 
   // 1. 照合キーが入っていない・古いものを埋める
   if (!opts.dry) {
+    // 照合キーの決め方を良くすると、別の店だった2件が同じキーになる。
+    // 一意の制約が付いたままだと書き換えの途中で必ず失敗するため、先に外す。
+    // まとめ終わった後（手順3）に付け直す
+    const needsRefill = shops.some((s) => s.match_key !== shopKey(s.name));
+    if (needsRefill) await db.execute(sql`drop index if exists shops_pref_matchkey_uq`);
+
     for (const s of shops) {
       const key = shopKey(s.name);
       if (s.match_key === key) continue;
@@ -65,6 +106,32 @@ export async function syncShopKeys(opts: { dry?: boolean; limitGroups?: number }
     const k = `${s.pref_code}|${shopKey(s.name)}`;
     groups.set(k, [...(groups.get(k) ?? []), s]);
   }
+
+  // 2-b. 括弧つきの店名を手がかりに、同じお店の別表記を同じ組に入れる。
+  //   「EXE（エグゼ）」は「EXE と エグゼ は同じ店」と書いてあるのと同じなので、
+  //   EXE・エグゼ・EXE（エグゼ）の3件を1つの組にまとめる。
+  //   これが無いと、カタカナと英字の表記違いが別の店として残り、
+  //   同じ女優が同じ時刻に3店に出ているように見えてしまう。
+  for (const s of shops) {
+    for (const g of aliasGroupsOf(s, shops)) {
+      const k = `${s.pref_code}|${shopKey(s.name)}`;
+      const head = groups.get(k);
+      if (!head) continue;
+      // 別表記の組を、この店の組へ寄せる（同じ店を2回入れない）
+      const merged = [...head];
+      for (const x of g) if (!merged.some((m) => m.id === x.id)) merged.push(x);
+      groups.set(k, merged);
+      // 寄せた側の組からは外す（二重にまとめようとして失敗しないように）
+      for (const x of g) {
+        const xk = `${x.pref_code}|${shopKey(x.name)}`;
+        if (xk === k) continue;
+        const rest = (groups.get(xk) ?? []).filter((m) => m.id !== x.id);
+        if (rest.length) groups.set(xk, rest);
+        else groups.delete(xk);
+      }
+    }
+  }
+
   const dups = [...groups.values()].filter((g) => g.length > 1);
   result.duplicateGroups = dups.length;
 

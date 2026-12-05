@@ -45,6 +45,15 @@ jobs:
           TZ: Asia/Tokyo
         run: bun --conditions=react-server scripts/clean-merge.ts --apply
 
+      # 同じシティヘブンの店ページを指しているお店を1つにまとめる。
+      # 店名の表記では気づけない重複（「CLUB虎の穴難波店」と「CLUB虎の穴×風神会館 大阪」が
+      # 同じ clubtoranoana_nanba を指している等）を、URLという確かな手がかりで解消する
+      - name: Merge shops pointing at the same shop page
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TZ: Asia/Tokyo
+        run: bun --conditions=react-server scripts/merge-shops-by-url.ts --apply
+
       # 店名の表記ゆれを吸収した照合キーを埋め、同じ店の重複を1つにまとめる。
       # 上の clean-merge の後に流す（まとめ終わった状態に対して照合キーを付けるため）
       - name: Fill shop match keys and merge duplicates
