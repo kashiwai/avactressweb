@@ -10,6 +10,7 @@ import { db } from "../src/db";
 import { actresses, enrollments, shops } from "../src/db/schema";
 import { todayJst } from "../src/lib/dates";
 import { shopKey } from "../src/lib/shop-key";
+import { ensureShop } from "../src/lib/ingest/ensure-shop";
 import { SHOP_NAME_MAP, shopNameMapCounts, type ShopNameMapEntry } from "../src/lib/ingest/shop-name-map";
 import { normalizePersonName } from "../src/lib/ingest/normalize";
 
@@ -24,31 +25,52 @@ const NOTE = "お客様ご提供の対応表（店の掲載名とAV女優名）"
  * 無ければ店名を含むお店の中で在籍が多いものを本体とみなす。
  * 都道府県は必ず合わせる（同じ店名が他県にもあるため）。
  */
-const shopCache = new Map<string, { id: number; name: string } | null>();
-async function resolveShop(shopName: string, prefCode: number): Promise<{ id: number; name: string } | null> {
-  const cacheKey = `${prefCode}|${shopName}`;
+const shopCache = new Map<string, { id: number; name: string; created: boolean } | null>();
+async function resolveShop(e: ShopNameMapEntry): Promise<{ id: number; name: string; created: boolean } | null> {
+  const cacheKey = `${e.prefCode}|${e.shopName}`;
   if (shopCache.has(cacheKey)) return shopCache.get(cacheKey) ?? null;
 
-  const key = shopKey(shopName);
-  const exact = await db
-    .select({ id: shops.id, name: shops.name })
-    .from(shops)
-    .where(and(eq(shops.prefCode, prefCode), eq(shops.matchKey, key)))
-    .limit(1);
-  if (exact[0]) {
-    shopCache.set(cacheKey, exact[0]);
-    return exact[0];
+  const names = [e.shopName, ...(e.shopAliases ?? [])];
+
+  // 1. 照合キーで一致するお店
+  for (const n of names) {
+    const exact = await db
+      .select({ id: shops.id, name: shops.name })
+      .from(shops)
+      .where(and(eq(shops.prefCode, e.prefCode), eq(shops.matchKey, shopKey(n))))
+      .limit(1);
+    if (exact[0]) {
+      const hit = { ...exact[0], created: false };
+      shopCache.set(cacheKey, hit);
+      return hit;
+    }
   }
 
-  const rows = (await db.execute<{ id: number; name: string; n: number }>(sql`
-    select s.id, s.name, (select count(*)::int from enrollments e where e.shop_id = s.id) as n
-    from shops s
-    where s.pref_code = ${prefCode} and s.name like ${`%${shopName}%`}
-    order by n desc, s.id asc
-    limit 1`)) as unknown as Array<{ id: number; name: string; n: number }>;
-  const found = rows[0] ? { id: rows[0].id, name: rows[0].name } : null;
-  shopCache.set(cacheKey, found);
-  return found;
+  // 2. 店名を含むお店のうち、在籍が多いもの
+  for (const n of names) {
+    const rows = (await db.execute<{ id: number; name: string; n: number }>(sql`
+      select s.id, s.name, (select count(*)::int from enrollments e2 where e2.shop_id = s.id) as n
+      from shops s
+      where s.pref_code = ${e.prefCode} and s.name like ${`%${n}%`}
+      order by n desc, s.id asc
+      limit 1`)) as unknown as Array<{ id: number; name: string; n: number }>;
+    if (rows[0]) {
+      const hit = { id: rows[0].id, name: rows[0].name, created: false };
+      shopCache.set(cacheKey, hit);
+      return hit;
+    }
+  }
+
+  // 3. それでも無ければ、いただいた表の内容でお店を作る。
+  //    作らないと、その店の女の子（在籍）をどこにも載せられない
+  if (!apply) {
+    shopCache.set(cacheKey, null);
+    return null;
+  }
+  const r = await ensureShop({ name: e.shopName, prefCode: e.prefCode, area: e.area, genre: e.genre, officialUrl: "" });
+  const hit = { id: r.id, name: e.shopName, created: r.created };
+  shopCache.set(cacheKey, hit);
+  return hit;
 }
 
 /**
@@ -111,7 +133,7 @@ console.log(`[name-map] ${apply ? "反映します" : "確認のみ（--apply �
 const wantedShops = [...new Map(SHOP_NAME_MAP.map((e) => [`${e.prefCode}|${e.shopName}`, e])).values()];
 const missingShops: string[] = [];
 for (const w of wantedShops) {
-  const s = await resolveShop(w.shopName, w.prefCode);
+  const s = await resolveShop(w);
   if (s) console.log(`[name-map] ${w.shopName}（${w.prefCode}）→ #${s.id} ${s.name}`);
   else {
     missingShops.push(`${w.shopName}（${w.prefCode}）`);
@@ -119,9 +141,10 @@ for (const w of wantedShops) {
   }
 }
 
-let created = 0, linked = 0, updated = 0, already = 0, skipped = 0, actressCreated = 0, leftCount = 0;
+let created = 0, linked = 0, updated = 0, already = 0, skipped = 0, actressCreated = 0, leftCount = 0, shopCreated = 0;
 for (const e of SHOP_NAME_MAP) {
-  const shop = await resolveShop(e.shopName, e.prefCode);
+  const shop = await resolveShop(e);
+  if (shop?.created) shopCreated++;
   if (!shop) { skipped++; continue; }
   if (e.status === "left") leftCount++;
 
@@ -173,7 +196,7 @@ for (const e of SHOP_NAME_MAP) {
 
 console.log(
   apply
-    ? `[name-map] 反映しました: 在籍 ${linked}件（うち退店 ${leftCount}件）/ 新しく作った女優 ${actressCreated}人 / 飛ばした ${skipped}件`
+    ? `[name-map] 反映しました: 在籍 ${linked}件（うち退店 ${leftCount}件）/ 新しく作った女優 ${actressCreated}人 / 新しく作ったお店 ${shopCreated}店 / 飛ばした ${skipped}件`
     : `[name-map] 見込み: 新しく作る女優 ${created}人 / 在籍を新規登録 ${linked}件 / 掲載名を直す ${updated}件 / 変更なし ${already}件 / 飛ばす ${skipped}件（うち退店として扱う ${leftCount}件）`,
 );
 if (missingShops.length) console.log(`[name-map] お店が見つからなかった分: ${missingShops.join("、")}`);

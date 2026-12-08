@@ -13,8 +13,14 @@ export type ShopNameMapEntry = {
   shop: string;
   /** データベース上のお店を探すための店名 */
   shopName: string;
+  /** 店名の別の言い方（登録名が違うことがあるため、短い順に試す） */
+  shopAliases?: string[];
   /** お店の都道府県（同じ店名が他県にもあるため必ず指定する） */
   prefCode: number;
+  /** お店の地域（見つからないときに作るため） */
+  area: string;
+  /** お店の業種（見つからないときに作るため） */
+  genre: string;
   /** 店に載っている名前（源氏名） */
   displayName: string;
   /** AV女優としての名前 */
@@ -135,11 +141,12 @@ const ULTRA_GROUP_URL = "https://ultra-group.site/";
 /** [AV名義, 源氏名（空なら掲載名もAV名義）, 退店かどうか] */
 type Girl = readonly [string, string, boolean?];
 
-const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; girls: ReadonlyArray<Girl> }> = [
+const ULTRA: ReadonlyArray<{ shopName: string; shopAliases?: string[]; prefCode: number; area: string; genre: string; girls: ReadonlyArray<Girl> }> = [
   {
     shopName: "ウルトラプラチナム",
     prefCode: 13,
     area: "新宿",
+    genre: "デリヘル",
     girls: [
       ["小栗操", "ひかり"],
       ["尾崎えりか", "白金みつり"],
@@ -150,12 +157,13 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
       ["宮澤めぐ", "早川まいか"],
     ],
   },
-  { shopName: "ウルトラグレイス24", prefCode: 13, area: "新宿", girls: [["橘未来", "野良ねこ"]] },
-  { shopName: "ウルトラセレクション", prefCode: 13, area: "蒲田", girls: [["姫乃めい", "姫野おもち"]] },
+  { shopName: "ウルトラグレイス24", prefCode: 13, area: "新宿", genre: "ホテヘル", girls: [["橘未来", "野良ねこ"]] },
+  { shopName: "ウルトラセレクション", prefCode: 13, area: "蒲田", genre: "デリヘル", girls: [["姫乃めい", "姫野おもち"]] },
   {
     shopName: "ウルトラギャラクシー",
     prefCode: 13,
     area: "蒲田",
+    genre: "デリヘル",
     girls: [
       ["鳥越はな", "ゆか"],
       ["こにし愛花", "なつみ"],
@@ -165,6 +173,7 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
     shopName: "ウルトラセレブリティ",
     prefCode: 13,
     area: "蒲田",
+    genre: "人妻デリヘル",
     girls: [
       ["日比野暖", "ひなた"],
       ["リアナ滝口", "ありな"],
@@ -175,6 +184,7 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
     shopName: "ウルトラブレイズ",
     prefCode: 13,
     area: "錦糸町",
+    genre: "デリヘル",
     girls: [
       ["稲森ゆうひ", "", true],
       ["姫乃うるは", "うるは", true],
@@ -187,6 +197,7 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
     shopName: "ウルトラハピネス",
     prefCode: 13,
     area: "錦糸町",
+    genre: "デリヘル",
     girls: [
       ["姫乃うるは", "うるは", true],
       ["永山遥", "赤井もえ", true],
@@ -194,8 +205,10 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
   },
   {
     shopName: "五反田ウルトラファンタジー",
+    shopAliases: ["ウルトラファンタジー"],
     prefCode: 13,
     area: "五反田",
+    genre: "デリヘル",
     girls: [
       ["優花杏", "桜咲りあら", true],
       ["雪咲すみれ", "真白みゆ", true],
@@ -207,6 +220,7 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
     shopName: "ウルトラロイヤル",
     prefCode: 13,
     area: "五反田",
+    genre: "デリヘル",
     girls: [
       ["碧波しずく", "三笠とき", true],
       ["周防紀架", "香-Kou-", true],
@@ -219,9 +233,10 @@ const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; g
 ];
 
 /** E+グループ（9店）。すべてデリヘル */
-const EPLUS: ReadonlyArray<{ shopName: string; prefCode: number; area: string; url: string; girls: ReadonlyArray<Girl> }> = [
+const EPLUS: ReadonlyArray<{ shopName: string; shopAliases?: string[]; prefCode: number; area: string; url: string; girls: ReadonlyArray<Girl> }> = [
   {
     shopName: "E+アイドルスクール新宿・歌舞伎町店",
+    shopAliases: ["E+アイドルスクール歌舞伎町", "E+アイドルスクール新宿"],
     prefCode: 13,
     area: "新宿",
     url: "https://luxurynight.tokyo/eplusidol/",
@@ -265,6 +280,7 @@ const EPLUS: ReadonlyArray<{ shopName: string; prefCode: number; area: string; u
   },
   {
     shopName: "E+アイドルスクール埼玉・大宮店",
+    shopAliases: ["E+アイドルスクール大宮", "E+アイドルスクール埼玉"],
     prefCode: 11,
     area: "大宮",
     url: "https://luxurynight.tokyo/eplusidol/",
@@ -275,6 +291,7 @@ const EPLUS: ReadonlyArray<{ shopName: string; prefCode: number; area: string; u
   },
   {
     shopName: "E+アイドルスクール千葉店",
+    shopAliases: ["E+アイドルスクール千葉"],
     prefCode: 12,
     area: "栄町",
     url: "https://luxurynight.tokyo/eplusidol/",
@@ -303,6 +320,8 @@ export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
     shop: "虎の穴",
     shopName: "虎の穴",
     prefCode: 13,
+    area: "渋谷",
+    genre: "ソープ",
     displayName: name,
     actressName: name,
     status: "active" as const,
@@ -312,6 +331,8 @@ export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
     shop: "虎の穴",
     shopName: "虎の穴",
     prefCode: 13,
+    area: "渋谷",
+    genre: "ソープ",
     displayName,
     actressName,
     aliases: aliases.length ? aliases : undefined,
@@ -322,6 +343,8 @@ export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
     shop: "風神会館",
     shopName: "風神会館",
     prefCode: 13,
+    area: "新宿",
+    genre: "デリヘル",
     displayName,
     actressName,
     aliases: aliases.length ? aliases : undefined,
@@ -332,7 +355,10 @@ export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
     s.girls.map(([actressName, displayName, left]) => ({
       shop: "ウルトラグループ",
       shopName: s.shopName,
+      shopAliases: s.shopAliases,
       prefCode: s.prefCode,
+      area: s.area,
+      genre: s.genre,
       displayName: displayName || actressName,
       actressName,
       status: (left ? "left" : "active") as "active" | "left",
@@ -343,7 +369,10 @@ export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
     s.girls.map(([actressName, displayName, left]) => ({
       shop: "E+グループ",
       shopName: s.shopName,
+      shopAliases: s.shopAliases,
       prefCode: s.prefCode,
+      area: s.area,
+      genre: "デリヘル",
       displayName: displayName || actressName,
       actressName,
       status: (left ? "left" : "active") as "active" | "left",
