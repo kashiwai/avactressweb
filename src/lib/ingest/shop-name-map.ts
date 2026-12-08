@@ -9,14 +9,20 @@
 import "server-only";
 
 export type ShopNameMapEntry = {
-  /** どの店の掲載名か */
-  shop: "虎の穴" | "風神会館";
+  /** どの店の掲載名か（報告に出す呼び名） */
+  shop: string;
+  /** データベース上のお店を探すための店名 */
+  shopName: string;
+  /** お店の都道府県（同じ店名が他県にもあるため必ず指定する） */
+  prefCode: number;
   /** 店に載っている名前（源氏名） */
   displayName: string;
   /** AV女優としての名前 */
   actressName: string;
   /** 同じ人の別の芸名（改名・メーカーごとの別名） */
   aliases?: string[];
+  /** 在籍中か退店済みか */
+  status: "active" | "left";
   /** 根拠となる店のページ */
   sourceUrl: string;
 };
@@ -114,28 +120,236 @@ const FUJIN_MAPPED: ReadonlyArray<readonly [string, string, string, ...string[]]
 const toranoanaUrl = (id: string) => `https://tora-ana.jp/detail.php?id=${id}`;
 const fujinUrl = (id: string) => `https://shinjuku-deri.com/girls/profile/index.php?id=${id}`;
 
+// ─────────────────────────────────────────────────────────────
+// ウルトラグループ（11店）・E+グループ（9店）
+//   受領日: 2026-12-09（お客様より直接ご提供）
+//   表の形は「AV名義（源氏名）」。括弧の外がAV女優名、中が店の掲載名。
+//   先にいただいた虎の穴・風神会館の表と突き合わせて確認済み
+//   （碧波しずく・優花杏・稲森ゆうひ・篠宮花音・りんかが両方の表で一致）。
+//   括弧が無い人は、店でもAV名義のまま載っているものとして扱う。
+//   「ほか◯人」と書かれていた分は、名前が分からないため登録しない。
+// ─────────────────────────────────────────────────────────────
+
+const ULTRA_GROUP_URL = "https://ultra-group.site/";
+
+/** [AV名義, 源氏名（空なら掲載名もAV名義）, 退店かどうか] */
+type Girl = readonly [string, string, boolean?];
+
+const ULTRA: ReadonlyArray<{ shopName: string; prefCode: number; area: string; girls: ReadonlyArray<Girl> }> = [
+  {
+    shopName: "ウルトラプラチナム",
+    prefCode: 13,
+    area: "新宿",
+    girls: [
+      ["小栗操", "ひかり"],
+      ["尾崎えりか", "白金みつり"],
+      ["桜庭りおな", "月野あいな"],
+      ["渋沢りえる", "財前あきら"],
+      ["辻さくら", "星空つばさ"],
+      ["真白さら", "一葉さつき"],
+      ["宮澤めぐ", "早川まいか"],
+    ],
+  },
+  { shopName: "ウルトラグレイス24", prefCode: 13, area: "新宿", girls: [["橘未来", "野良ねこ"]] },
+  { shopName: "ウルトラセレクション", prefCode: 13, area: "蒲田", girls: [["姫乃めい", "姫野おもち"]] },
+  {
+    shopName: "ウルトラギャラクシー",
+    prefCode: 13,
+    area: "蒲田",
+    girls: [
+      ["鳥越はな", "ゆか"],
+      ["こにし愛花", "なつみ"],
+    ],
+  },
+  {
+    shopName: "ウルトラセレブリティ",
+    prefCode: 13,
+    area: "蒲田",
+    girls: [
+      ["日比野暖", "ひなた"],
+      ["リアナ滝口", "ありな"],
+      ["りんか", "聖りんか", true],
+    ],
+  },
+  {
+    shopName: "ウルトラブレイズ",
+    prefCode: 13,
+    area: "錦糸町",
+    girls: [
+      ["稲森ゆうひ", "", true],
+      ["姫乃うるは", "うるは", true],
+      ["能城星華", "", true],
+      ["有馬すず", "", true],
+      ["篠宮花音", "かのん", true],
+    ],
+  },
+  {
+    shopName: "ウルトラハピネス",
+    prefCode: 13,
+    area: "錦糸町",
+    girls: [
+      ["姫乃うるは", "うるは", true],
+      ["永山遥", "赤井もえ", true],
+    ],
+  },
+  {
+    shopName: "五反田ウルトラファンタジー",
+    prefCode: 13,
+    area: "五反田",
+    girls: [
+      ["優花杏", "桜咲りあら", true],
+      ["雪咲すみれ", "真白みゆ", true],
+      ["藤北真緒", "", true],
+      ["笹原うらら", "", true],
+    ],
+  },
+  {
+    shopName: "ウルトラロイヤル",
+    prefCode: 13,
+    area: "五反田",
+    girls: [
+      ["碧波しずく", "三笠とき", true],
+      ["周防紀架", "香-Kou-", true],
+      ["白石せいら", "", true],
+      ["葉月れい", "神楽ゆうり", true],
+    ],
+  },
+  // ウルトラドリーム（ホテヘル／新宿）・ウルトラホワイト（デリヘル／五反田）は
+  // 確認できる名義が無いため登録しない
+];
+
+/** E+グループ（9店）。すべてデリヘル */
+const EPLUS: ReadonlyArray<{ shopName: string; prefCode: number; area: string; url: string; girls: ReadonlyArray<Girl> }> = [
+  {
+    shopName: "E+アイドルスクール新宿・歌舞伎町店",
+    prefCode: 13,
+    area: "新宿",
+    url: "https://luxurynight.tokyo/eplusidol/",
+    girls: [
+      ["雪咲すみれ", "えみ"],
+      ["中瀬のぞみ", "えま"],
+      ["千咲のどか", "のどか"],
+      ["七星ユリア", "すぅ"],
+    ],
+  },
+  {
+    shopName: "E+アイドルスクール池袋店",
+    prefCode: 13,
+    area: "池袋",
+    url: "https://luxurynight.tokyo/eplusidol/",
+    girls: [
+      ["雛乃ゆな", "ゆん"],
+      ["雪咲すみれ", "えみ"],
+      ["美雲そら", "そら", true],
+    ],
+  },
+  {
+    shopName: "E+アイドルスクール錦糸町",
+    prefCode: 13,
+    area: "錦糸町",
+    url: "https://www.avfuuzoku.com/sp/detail.php?id=9964",
+    girls: [
+      ["相月菜緒", "ななみ"],
+      ["音花さくら", "みるく"],
+    ],
+  },
+  {
+    shopName: "E+アイドルスクール船橋店",
+    prefCode: 12,
+    area: "船橋",
+    url: "https://luxurynight.tokyo/eplusidol/",
+    girls: [
+      ["三葉せり", ""],
+      ["一ノ瀬結虹", "ゆに", true],
+    ],
+  },
+  {
+    shopName: "E+アイドルスクール埼玉・大宮店",
+    prefCode: 11,
+    area: "大宮",
+    url: "https://luxurynight.tokyo/eplusidol/",
+    girls: [
+      ["卯佐美りん", "もな"],
+      ["愛宝すず", "おすず"],
+    ],
+  },
+  {
+    shopName: "E+アイドルスクール千葉店",
+    prefCode: 12,
+    area: "栄町",
+    url: "https://luxurynight.tokyo/eplusidol/",
+    girls: [["一ノ瀬結虹", "あお", true]],
+  },
+  {
+    shopName: "E+五反田店",
+    prefCode: 13,
+    area: "五反田",
+    url: "https://fuuav.com/eplusshinagawa-girllist/",
+    girls: [
+      ["葉月れい", "れい"],
+      ["双葉くるみ", ""],
+      ["瀬崎彩音", ""],
+      ["彩音めぐみ", "めぐみ"],
+      ["上坂めい", "りの"],
+    ],
+  },
+  // E+錦糸町（上のアイドルスクール錦糸町とは別の店）は
+  // 個別の名義が未確認のため登録しない
+];
+
 /** お客様からいただいた対応表の全件 */
 export const SHOP_NAME_MAP: ReadonlyArray<ShopNameMapEntry> = [
   ...TORANOANA_SAME_NAME.map(([name, id]) => ({
-    shop: "虎の穴" as const,
+    shop: "虎の穴",
+    shopName: "虎の穴",
+    prefCode: 13,
     displayName: name,
     actressName: name,
+    status: "active" as const,
     sourceUrl: toranoanaUrl(id),
   })),
   ...TORANOANA_MAPPED.map(([displayName, actressName, id, ...aliases]) => ({
-    shop: "虎の穴" as const,
+    shop: "虎の穴",
+    shopName: "虎の穴",
+    prefCode: 13,
     displayName,
     actressName,
     aliases: aliases.length ? aliases : undefined,
+    status: "active" as const,
     sourceUrl: toranoanaUrl(id),
   })),
   ...FUJIN_MAPPED.map(([displayName, actressName, id, ...aliases]) => ({
-    shop: "風神会館" as const,
+    shop: "風神会館",
+    shopName: "風神会館",
+    prefCode: 13,
     displayName,
     actressName,
     aliases: aliases.length ? aliases : undefined,
+    status: "active" as const,
     sourceUrl: fujinUrl(id),
   })),
+  ...ULTRA.flatMap((s) =>
+    s.girls.map(([actressName, displayName, left]) => ({
+      shop: "ウルトラグループ",
+      shopName: s.shopName,
+      prefCode: s.prefCode,
+      displayName: displayName || actressName,
+      actressName,
+      status: (left ? "left" : "active") as "active" | "left",
+      sourceUrl: ULTRA_GROUP_URL,
+    })),
+  ),
+  ...EPLUS.flatMap((s) =>
+    s.girls.map(([actressName, displayName, left]) => ({
+      shop: "E+グループ",
+      shopName: s.shopName,
+      prefCode: s.prefCode,
+      displayName: displayName || actressName,
+      actressName,
+      status: (left ? "left" : "active") as "active" | "left",
+      sourceUrl: s.url,
+    })),
+  ),
 ];
 
 /** 店ごとの件数（取り込みの報告に使う） */

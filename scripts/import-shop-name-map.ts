@@ -17,23 +17,38 @@ const apply = process.argv.includes("--apply");
 const today = todayJst();
 const NOTE = "お客様ご提供の対応表（店の掲載名とAV女優名）";
 
-/** この表の店が、データベース上のどのお店に当たるか */
-const SHOP_PATTERNS: Record<ShopNameMapEntry["shop"], { like: string; prefCode: number }> = {
-  // 虎の穴（東京・CLUB 虎の穴）。難波店・福岡店は別の店なので東京に限る
-  虎の穴: { like: "%虎の穴%", prefCode: 13 },
-  風神会館: { like: "%風神会館%", prefCode: 13 },
-};
+/**
+ * 表の店名から、データベース上のお店を1つに決める。
+ *
+ * まず照合キー（表記ゆれを吸収した名前）で一致を探し、
+ * 無ければ店名を含むお店の中で在籍が多いものを本体とみなす。
+ * 都道府県は必ず合わせる（同じ店名が他県にもあるため）。
+ */
+const shopCache = new Map<string, { id: number; name: string } | null>();
+async function resolveShop(shopName: string, prefCode: number): Promise<{ id: number; name: string } | null> {
+  const cacheKey = `${prefCode}|${shopName}`;
+  if (shopCache.has(cacheKey)) return shopCache.get(cacheKey) ?? null;
 
-/** 掲載名の店を1つに決める。在籍が多い方を本体とみなす */
-async function resolveShop(shop: ShopNameMapEntry["shop"]): Promise<{ id: number; name: string } | null> {
-  const p = SHOP_PATTERNS[shop];
+  const key = shopKey(shopName);
+  const exact = await db
+    .select({ id: shops.id, name: shops.name })
+    .from(shops)
+    .where(and(eq(shops.prefCode, prefCode), eq(shops.matchKey, key)))
+    .limit(1);
+  if (exact[0]) {
+    shopCache.set(cacheKey, exact[0]);
+    return exact[0];
+  }
+
   const rows = (await db.execute<{ id: number; name: string; n: number }>(sql`
     select s.id, s.name, (select count(*)::int from enrollments e where e.shop_id = s.id) as n
     from shops s
-    where s.pref_code = ${p.prefCode} and s.name like ${p.like}
+    where s.pref_code = ${prefCode} and s.name like ${`%${shopName}%`}
     order by n desc, s.id asc
     limit 1`)) as unknown as Array<{ id: number; name: string; n: number }>;
-  return rows[0] ? { id: rows[0].id, name: rows[0].name } : null;
+  const found = rows[0] ? { id: rows[0].id, name: rows[0].name } : null;
+  shopCache.set(cacheKey, found);
+  return found;
 }
 
 /**
@@ -92,21 +107,23 @@ const counts = shopNameMapCounts();
 console.log(`[name-map] 対応表 ${SHOP_NAME_MAP.length}件（${Object.entries(counts).map(([k, v]) => `${k} ${v}件`).join(" / ")}）`);
 console.log(`[name-map] ${apply ? "反映します" : "確認のみ（--apply で反映）"}`);
 
-const shopIds = new Map<ShopNameMapEntry["shop"], { id: number; name: string }>();
-for (const key of Object.keys(SHOP_PATTERNS) as Array<ShopNameMapEntry["shop"]>) {
-  const s = await resolveShop(key);
-  if (s) {
-    shopIds.set(key, s);
-    console.log(`[name-map] ${key} → #${s.id} ${s.name}`);
-  } else {
-    console.log(`[name-map] ${key} に当たるお店が見つかりません（この分は飛ばします）`);
+// 表に出てくるお店が、データベース上のどのお店に当たるかを先に出しておく
+const wantedShops = [...new Map(SHOP_NAME_MAP.map((e) => [`${e.prefCode}|${e.shopName}`, e])).values()];
+const missingShops: string[] = [];
+for (const w of wantedShops) {
+  const s = await resolveShop(w.shopName, w.prefCode);
+  if (s) console.log(`[name-map] ${w.shopName}（${w.prefCode}）→ #${s.id} ${s.name}`);
+  else {
+    missingShops.push(`${w.shopName}（${w.prefCode}）`);
+    console.log(`[name-map] ${w.shopName}（${w.prefCode}）に当たるお店が見つかりません（この分は飛ばします）`);
   }
 }
 
-let created = 0, linked = 0, updated = 0, already = 0, skipped = 0, actressCreated = 0;
+let created = 0, linked = 0, updated = 0, already = 0, skipped = 0, actressCreated = 0, leftCount = 0;
 for (const e of SHOP_NAME_MAP) {
-  const shop = shopIds.get(e.shop);
+  const shop = await resolveShop(e.shopName, e.prefCode);
   if (!shop) { skipped++; continue; }
+  if (e.status === "left") leftCount++;
 
   if (!apply) {
     const key = normalizePersonName(e.actressName);
@@ -136,17 +153,17 @@ for (const e of SHOP_NAME_MAP) {
       sourceUrl: e.sourceUrl,
       sourceNote: NOTE,
       verifiedAt: today,
-      status: "active",
+      status: e.status,
     })
     .onConflictDoUpdate({
-      // 同じ女優・同じ店の在籍は1件。掲載名と根拠を、いただいた表の内容で正とする
+      // 同じ女優・同じ店の在籍は1件。掲載名・根拠・在籍状態を、いただいた表の内容で正とする
       target: [enrollments.actressId, enrollments.shopId],
       set: {
         shopDisplayName: e.displayName,
         sourceUrl: e.sourceUrl,
         sourceNote: NOTE,
         verifiedAt: today,
-        status: "active",
+        status: e.status,
         updatedAt: new Date(),
       },
     })
@@ -156,7 +173,8 @@ for (const e of SHOP_NAME_MAP) {
 
 console.log(
   apply
-    ? `[name-map] 反映しました: 在籍 ${linked}件 / 新しく作った女優 ${actressCreated}人 / 飛ばした ${skipped}件`
-    : `[name-map] 見込み: 新しく作る女優 ${created}人 / 在籍を新規登録 ${linked}件 / 掲載名を直す ${updated}件 / 変更なし ${already}件 / 飛ばす ${skipped}件`,
+    ? `[name-map] 反映しました: 在籍 ${linked}件（うち退店 ${leftCount}件）/ 新しく作った女優 ${actressCreated}人 / 飛ばした ${skipped}件`
+    : `[name-map] 見込み: 新しく作る女優 ${created}人 / 在籍を新規登録 ${linked}件 / 掲載名を直す ${updated}件 / 変更なし ${already}件 / 飛ばす ${skipped}件（うち退店として扱う ${leftCount}件）`,
 );
+if (missingShops.length) console.log(`[name-map] お店が見つからなかった分: ${missingShops.join("、")}`);
 process.exit(0);
